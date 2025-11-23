@@ -1,0 +1,7 @@
+aiogram
+mistralai
+pandas
+matplotlib
+SpeechRecognition
+pydub
+aiofiles
