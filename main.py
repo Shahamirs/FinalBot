@@ -252,15 +252,26 @@ async def add_help(msg: Message):
     else:
         await msg.answer("Напиши или скажи:\n\n• Зарплата 52000\n• Фриланс 15000")
 
+
 @dp.message(F.voice)
 async def voice(msg: Message):
-    await msg.answer("Записываю…")
+    await msg.answer("Слушаю голосовое…")
     file = await bot.get_file(msg.voice.file_id)
     path = f"v_{msg.from_user.id}.ogg"
     await bot.download_file(file.file_path, path)
+
     text = await VoiceProcessor().process(path)
-    if text:
-        await process_text(msg, text)
+    if not text:
+        await msg.answer("Не понял речь")
+        return
+
+    # Чистим текст от мусора, который ломает парсер
+    text = text.strip().lower()
+    text = re.sub(r'[.,;]?\s*(и|а|ещё|потом)\s*', ', ', text)  # "обед 500 и такси 300" → "обед 500, такси 300"
+    text = re.sub(r'\s+', ' ', text)
+
+    await msg.answer(f"Распознано: {text}")
+    await process_text(msg, text)  # ← теперь точно обработает ВСЁ
 
 @dp.message(F.text)
 async def text(msg: Message):
@@ -270,21 +281,31 @@ async def text(msg: Message):
         return
     await process_text(msg, msg.text.lower())
 
+
 async def process_text(msg: Message, text: str):
     analyzer = TextAnalyzer()
-    if any(w in text for w in ["зарплат", "доход", "получил", "аванс"]):
+
+    # Более умная проверка на доход
+    income_keywords = ["зарплат", "доход", "получил", "пришел", "пришли", "аванс", "перевод", "зачислили", "фриланс"]
+    if any(word in text for word in income_keywords):
         items = await analyzer.parse_incomes(text)
-        FinanceManager(msg.from_user.id).add_multiple(items, "income")
-        total = sum(i["amount"] for i in items)
-        await msg.answer(f"Доход +{total:.0f} {CURRENCY_SYMBOL}")
-    else:
-        items = await analyzer.parse_expenses(text)
-        if not items:
-            await msg.answer("Не нашёл суммы. Пример: «Такси 300»")
+        if items:
+            FinanceManager(msg.from_user.id).add_multiple(items, "income")
+            total = sum(i["amount"] for i in items)
+            await msg.answer(f"Доходы +{total:.0f} {CURRENCY_SYMBOL}\n" +
+                             "\n".join(f"• {i['category']}: {i['amount']:.0f} с" for i in items))
             return
-        FinanceManager(msg.from_user.id).add_multiple(items, "expense")
-        total = sum(i["amount"] for i in items)
-        await msg.answer(f"Расход +{total:.0f} {CURRENCY_SYMBOL}")
+
+    # Если не доход — то расход (или несколько)
+    items = await analyzer.parse_expenses(text)
+    if not items:
+        await msg.answer("Не нашёл ни одной суммы")
+        return
+
+    FinanceManager(msg.from_user.id).add_multiple(items, "expense")
+    total = sum(i["amount"] for i in items)
+    await msg.answer(f"Расходы +{total:.0f} {CURRENCY_SYMBOL}\n" +
+                     "\n".join(f"• {i['category']}: {i['amount']:.0f} с" for i in items))
 
 # ===================== ЗАПУСК =====================
 async def main():
